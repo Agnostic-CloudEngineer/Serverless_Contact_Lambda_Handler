@@ -1,9 +1,7 @@
 # Serverless Contact Lambda Handler
 
 This project demonstrates the implementation of a serverless architecture on AWS Cloud.
-To provision resources for this project on AWS, use the cloudformation template 'ServerlessContact.yaml' 
-
-You can run the template with the following command:
+To provision resources for this project on AWS, use the cloudformation template 'ServerlessContact.yaml'
 
 After making changes to add the sender and receiver emails, package the project by running:
 
