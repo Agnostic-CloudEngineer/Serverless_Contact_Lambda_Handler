@@ -1,0 +1,1 @@
+# Serverless Contact Lambda Handler

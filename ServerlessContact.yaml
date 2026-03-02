@@ -1,0 +1,310 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Serverless Contacts Management application with Lambda and DynamoDB and API Gateway and java21 runtime
+
+Parameters:
+  LambdaHandler:
+    Type: String
+    Description: The handler for the Lambda function
+  S3BucketName:
+    Type: String
+    Description: The name of the S3 bucket containing the Lambda function JAR file
+  S3Key:
+    Type: String
+    Description: The S3 key (file name) of the Lambda function JAR file
+
+Resources:
+  ServerlessContactDynamoDBTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: contacts
+      AttributeDefinitions:
+        - AttributeName: email
+          AttributeType: S
+        - AttributeName: phoneNumber
+          AttributeType: S
+      KeySchema:
+        - AttributeName: email
+          KeyType: HASH
+        - AttributeName: phoneNumber
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+  LambdaFunctionAccessDynamoDB:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: ServerlessContact_crud_Function
+      Handler: !Ref LambdaHandler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Code:
+        S3Bucket: !Ref S3BucketName
+        S3Key: !Ref S3Key
+      Runtime: java21
+      Timeout: 10
+      MemorySize: 1024
+      Architectures:
+        - x86_64 
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+                Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: LambdaDynamoDBCloudWatchExecutionRole
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: arn:aws:logs:*:*:*
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                Resource: arn:aws:dynamodb:us-east-1:044789068034:table/contacts
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                  - ses:SendRawEmail
+                Resource: arn:aws:ses:us-east-1:044789068034:*
+  MyAPIGateway:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: ServerlessContactAPI
+      Description: API Gateway for Serverless Contact Application
+  ApiGatewayResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !GetAtt MyAPIGateway.RootResourceId
+      PathPart: "contacts"
+  ApiGatewayMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ResourceId: !Ref ApiGatewayResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: 
+          Fn::Sub: 
+            - arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LambdaArn}/invocations
+            - LambdaArn: !GetAtt LambdaFunctionAccessDynamoDB.Arn
+
+  ScanContactsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ResourceId: !Ref ApiGatewayResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri:
+          Fn::Sub:
+            - arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LambdaArn}/invocations
+            - LambdaArn: !GetAtt LambdaFunctionAccessDynamoDB.Arn
+
+  # Resource for PUT method /contacts/update
+  UpdateContactResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !Ref ApiGatewayResource
+      PathPart: 'update'
+  UpdateContactMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ResourceId: !Ref UpdateContactResource
+      HttpMethod: PUT
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: 
+          Fn::Sub: 
+            - arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LambdaArn}/invocations
+            - LambdaArn: !GetAtt LambdaFunctionAccessDynamoDB.Arn
+
+  #Resource for DELETE method /contacts/delete/{email}/{phoneNumber}
+  DeleteContactResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !Ref ApiGatewayResource
+      PathPart: 'delete'
+  DeleteContactByIdResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !Ref DeleteContactResource 
+      PathPart: '{email}'
+  DeleteContactByPhoneNumberResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !Ref DeleteContactByIdResource
+      PathPart: '{phoneNumber}'
+  DeleteContactMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ResourceId: !Ref DeleteContactByPhoneNumberResource
+      HttpMethod: DELETE
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.email: true
+        method.request.path.phoneNumber: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        RequestParameters:
+          integration.request.path.email: method.request.path.email
+          integration.request.path.phoneNumber: method.request.path.phoneNumber
+        Uri: 
+          Fn::Sub: 
+            - arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LambdaArn}/invocations
+            - LambdaArn: !GetAtt LambdaFunctionAccessDynamoDB.Arn
+
+  # Second Resource for GET method with path parameter /contacts/{email}
+  GetContactInfo:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !Ref ApiGatewayResource
+      PathPart: '{email}'
+  # Third Resource for GET method with path parameter /contacts/{email}/{phoneNumber}
+  ContactByPhoneNumberResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ParentId: !Ref GetContactInfo
+      PathPart: '{phoneNumber}'
+  GetContactByIdMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      ResourceId: !Ref ContactByPhoneNumberResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.email: true
+        method.request.path.phoneNumber: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        RequestParameters:
+          integration.request.path.email: method.request.path.email
+          integration.request.path.phoneNumber: method.request.path.phoneNumber
+        Uri: 
+          Fn::Sub: 
+            - arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LambdaArn}/invocations
+            - LambdaArn: !GetAtt LambdaFunctionAccessDynamoDB.Arn
+  
+  # Resource-based policy for POST request
+  LambdaPermissionForApiGateway:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaFunctionAccessDynamoDB
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: 
+        Fn::Sub: 
+          - arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/POST/contacts
+          - ApiId: !Ref MyAPIGateway
+
+  # Resource-based policy for GET request to return all contacts
+  LambdaPermissionForScanContacts:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaFunctionAccessDynamoDB
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/GET/contacts
+          - ApiId: !Ref MyAPIGateway
+  
+  # Resource-based policy for PUT request
+  LambdaPermissionForPUTContactUpdate:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaFunctionAccessDynamoDB
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/PUT/contacts/update
+          - ApiId: !Ref MyAPIGateway
+  
+  # Resource-based policy for DELETE request
+  LambdaPermissionForDELETEContact:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaFunctionAccessDynamoDB
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/DELETE/contacts/delete/{email}/{phoneNumber}
+          - ApiId: !Ref MyAPIGateway
+
+  # Resource-based policy for GET request
+  LambdaPermissionForGETContactInfo:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaFunctionAccessDynamoDB
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/GET/contacts/{email}/{phoneNumber}
+          - ApiId: !Ref MyAPIGateway
+
+  ApiGatewayDeployment:
+    Type: AWS::ApiGateway::Deployment
+    Properties:
+      RestApiId: !Ref MyAPIGateway
+      Description: "Redeploy after method updates"
+    DependsOn:
+      - ApiGatewayMethod
+      - GetContactByIdMethod
+  ApiGatewayStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      StageName: prod
+      RestApiId: !Ref MyAPIGateway
+      DeploymentId: !Ref ApiGatewayDeployment
+  
+  SESEmailIdentitySender:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: "sender@example.com"
+  SESEmailIdentityRecipient:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: "receiver@example.com"
+
+Outputs:
+  ApiEndpoint:
+    Description: "API Gateway endpoint URL for Prod stage"
+    Value: 
+      Fn::Sub: 
+        - https://${ApiId}.execute-api.${AWS::Region}.amazonaws.com/prod/contacts
+        - ApiId: !Ref MyAPIGateway
+
+
